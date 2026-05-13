@@ -23,9 +23,16 @@ if sys.platform == "win32":
 logger = logging.getLogger(__name__)
 
 
+def _sanitize(text: str) -> str:
+    """Remove characters that could break shell/script injection."""
+    return text.replace('"', "'").replace("`", "").replace("\\", "")
+
+
 def _notify_macos(title: str, body: str) -> None:
     """Send notification via osascript on macOS."""
-    script = f'display notification "{body}" with title "{title}"'
+    safe_title = _sanitize(title)
+    safe_body = _sanitize(body)
+    script = f'display notification "{safe_body}" with title "{safe_title}"'
     subprocess.run(  # noqa: S603
         ["osascript", "-e", script],  # noqa: S607
         capture_output=True,
@@ -36,7 +43,7 @@ def _notify_macos(title: str, body: str) -> None:
 def _notify_linux(title: str, body: str) -> None:
     """Send notification via notify-send on Linux."""
     subprocess.run(  # noqa: S603
-        ["notify-send", title, body],  # noqa: S607
+        ["notify-send", _sanitize(title), _sanitize(body)],  # noqa: S607
         capture_output=True,
         timeout=5,
     )
@@ -44,13 +51,15 @@ def _notify_linux(title: str, body: str) -> None:
 
 def _notify_windows(title: str, body: str) -> None:
     """Send notification via PowerShell toast on Windows."""
+    safe_title = _sanitize(title)
+    safe_body = _sanitize(body)
     ps_script = (
         f"[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, "
         f"ContentType = WindowsRuntime] | Out-Null; "
         f"$template = [Windows.UI.Notifications.ToastNotificationManager]"
         f"::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02); "
-        f"$template.SelectSingleNode('//text[@id=1]').InnerText = '{title}'; "
-        f"$template.SelectSingleNode('//text[@id=2]').InnerText = '{body}'; "
+        f"$template.SelectSingleNode('//text[@id=1]').InnerText = '{safe_title}'; "
+        f"$template.SelectSingleNode('//text[@id=2]').InnerText = '{safe_body}'; "
         f"$toast = [Windows.UI.Notifications.ToastNotification]::new($template); "
         f"[Windows.UI.Notifications.ToastNotificationManager]"
         f"::CreateToastNotifier('Claude Code').Show($toast)"
