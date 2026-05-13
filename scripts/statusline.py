@@ -426,6 +426,50 @@ def format_usage_percentages(
     )
 
 
+def render_workflow_progress(state_dir: Path) -> str:
+    """Render workflow execution progress if delegation is active.
+
+    Returns formatted string like '⚡ W2/3 [██░] 1/4' or empty string.
+    """
+    if not (state_dir / "delegation_active").exists():
+        return ""
+
+    delegations_path = state_dir / "active_delegations.json"
+    task_graph_path = state_dir / "active_task_graph.json"
+
+    if not delegations_path.exists() or not task_graph_path.exists():
+        return ""
+
+    try:
+        delegations = json.loads(delegations_path.read_text(encoding="utf-8"))
+        task_graph = json.loads(task_graph_path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return ""
+
+    current_wave = delegations.get("current_wave", 0)
+    total_waves = delegations.get("total_waves", 0)
+    if total_waves == 0:
+        waves = task_graph.get("waves", [])
+        total_waves = len(waves) if waves else 0
+    if total_waves == 0 or current_wave == 0:
+        return ""
+
+    agents = delegations.get("agents", {})
+    total_agents = len(agents)
+    completed_agents = sum(
+        1
+        for a in agents.values()
+        if isinstance(a, dict) and a.get("status") == "completed"
+    )
+
+    # Build progress bar
+    if total_agents > 0:
+        filled = int((completed_agents / total_agents) * 3)
+        bar = "█" * filled + "░" * (3 - filled)
+        return f"⚡ W{current_wave}/{total_waves} [{bar}] {completed_agents}/{total_agents}"
+    return f"⚡ W{current_wave}/{total_waves}"
+
+
 def main() -> None:
     """Main entry point."""
     # Clear debug log at start
@@ -512,6 +556,12 @@ def main() -> None:
     # Get turn duration if available
     turn_duration = get_turn_duration()
 
+    # Get workflow progress if delegation is active
+    state_dir = (
+        Path(os.environ.get("CLAUDE_PROJECT_DIR", Path.cwd())) / ".claude" / "state"
+    )
+    workflow_progress = render_workflow_progress(state_dir)
+
     # Format cost display
     cost_display = f"{GREEN}{cost_str}{RESET}"
 
@@ -596,6 +646,9 @@ def main() -> None:
         # Reuse raw percentage from calculate_context_usage() (no re-read)
         ctx_pct = f"{ctx_raw_pct:.0f}%"
         row2_parts = [ctx_pct, compact_usage]
+
+    if workflow_progress:
+        row2_parts.insert(0, workflow_progress)
 
     sys.stdout.write(" | ".join(row2_parts) + "\n")
 
