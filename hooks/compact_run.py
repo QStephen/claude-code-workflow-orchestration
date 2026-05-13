@@ -352,6 +352,116 @@ def handle_make(args: list[str], stdout: str, stderr: str, exit_code: int) -> in
     return exit_code
 
 
+def handle_rspec(stdout: str, stderr: str, exit_code: int) -> int:
+    """Handle rspec output compression."""
+    if exit_code == 0:
+        examples_match = re.search(r"(\d+ examples?, \d+ failures?)", stdout)
+        time_match = re.search(r"Finished in ([0-9.]+\s*\w+)", stdout)
+        if examples_match and time_match:
+            summary = f"{examples_match.group(1)} in {time_match.group(1)}"
+        elif examples_match:
+            summary = examples_match.group(1)
+        else:
+            summary = "all passed"
+        print(f"ok → {summary}")  # noqa: T201
+        return exit_code
+
+    # Failure: extract "Failures:" section up to "Finished in"
+    failures_match = re.search(
+        r"(^Failures:.*?)(?=^Finished in)",
+        stdout,
+        re.MULTILINE | re.DOTALL,
+    )
+    if failures_match:
+        failures_text = failures_match.group(0)
+        failed_lines = [line for line in failures_text.splitlines() if line.strip()]
+        for line in failed_lines[-5:]:
+            print(line)  # noqa: T201
+    else:
+        emit_failure(stdout, stderr, exit_code)
+        return exit_code
+
+    if stderr:
+        print(stderr, file=sys.stderr)  # noqa: T201
+    return exit_code
+
+
+def handle_gradle(stdout: str, stderr: str, exit_code: int) -> int:
+    """Handle gradle test output compression."""
+    if exit_code == 0:
+        build_match = re.search(r"BUILD SUCCESSFUL in \S+", stdout)
+        tasks_match = re.search(r"\d+ actionable tasks?:.*", stdout)
+        if build_match and tasks_match:
+            summary = f"{build_match.group(0)} ({tasks_match.group(0)})"
+        elif build_match:
+            summary = build_match.group(0)
+        else:
+            summary = "BUILD SUCCESSFUL"
+        print(f"ok → {summary}")  # noqa: T201
+        return exit_code
+
+    # Failure: show FAILED task lines + assertion errors + test summary
+    failed_lines = re.findall(r"^.*FAILED.*$", stdout, re.MULTILINE)
+    assertion_lines = re.findall(
+        r"^.*(?:AssertionError|Expected|Assertion failed).*$", stdout, re.MULTILINE
+    )
+    summary_match = re.search(r"\d+ tests? completed, \d+ failed", stdout)
+
+    output_lines = failed_lines + assertion_lines
+    if summary_match:
+        output_lines.append(summary_match.group(0))
+
+    if output_lines:
+        for line in output_lines[-10:]:
+            print(line)  # noqa: T201
+    else:
+        emit_failure(stdout, stderr, exit_code)
+        return exit_code
+
+    if stderr:
+        print(stderr, file=sys.stderr)  # noqa: T201
+    return exit_code
+
+
+def handle_maven(stdout: str, stderr: str, exit_code: int) -> int:
+    """Handle maven test output compression."""
+    if exit_code == 0:
+        tests_match = re.search(
+            r"Tests run:\s*(\d+),\s*Failures:\s*(\d+),\s*Errors:\s*(\d+)", stdout
+        )
+        time_match = re.search(r"Total time:\s*([0-9.]+\s*s)", stdout)
+        if tests_match:
+            run, failures, errors = (
+                tests_match.group(1),
+                tests_match.group(2),
+                tests_match.group(3),
+            )
+            time_str = f" in {time_match.group(1)}" if time_match else ""
+            summary = f"Tests: {run} run, {failures} failed, {errors} errors{time_str}"
+        else:
+            summary = "BUILD SUCCESS"
+        print(f"ok → {summary}")  # noqa: T201
+        return exit_code
+
+    # Failure: show lines with test failures and FAILURE lines
+    failure_lines = re.findall(
+        r"^.*Tests run:.*Failures:\s*[1-9].*$", stdout, re.MULTILINE
+    )
+    build_failure_lines = re.findall(r"^.*FAILURE.*$", stdout, re.MULTILINE)
+    output_lines = failure_lines + build_failure_lines
+
+    if output_lines:
+        for line in output_lines[-10:]:
+            print(line)  # noqa: T201
+    else:
+        emit_failure(stdout, stderr, exit_code)
+        return exit_code
+
+    if stderr:
+        print(stderr, file=sys.stderr)  # noqa: T201
+    return exit_code
+
+
 def main() -> int:
     """Main entry point."""
     if len(sys.argv) < 2:
@@ -445,6 +555,23 @@ def main() -> int:
 
     if first_base == "make":
         return handle_make(args, stdout, stderr, exit_code)
+
+    if first_base in ("rspec", "ruby") or (
+        first_base == "bundle"
+        and len(args) > 1
+        and args[1] == "exec"
+        and len(args) > 2
+        and args[2] == "rspec"
+    ):
+        return handle_rspec(stdout, stderr, exit_code)
+
+    if first_base in ("gradle", "gradlew"):
+        second = args[1] if len(args) > 1 else ""
+        if second in ("test", "check"):
+            return handle_gradle(stdout, stderr, exit_code)
+
+    if first_base in ("mvn", "mvnw"):
+        return handle_maven(stdout, stderr, exit_code)
 
     # --- Fallback — truncation safety net only ---
     if stderr:

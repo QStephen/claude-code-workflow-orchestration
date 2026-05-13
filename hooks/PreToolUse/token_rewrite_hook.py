@@ -61,6 +61,11 @@ _COMMAND_FAMILIES: dict[str, list[str] | None] = {
     "go": ["test"],
     "make": ["test", "check"],
     "next": ["lint"],
+    "rspec": None,
+    "gradle": ["test", "check"],
+    "gradlew": ["test", "check"],
+    "mvn": ["test", "verify"],
+    "mvnw": ["test", "verify"],
 }
 
 
