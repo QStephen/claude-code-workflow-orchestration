@@ -110,6 +110,12 @@
             "command": "uv run --no-project --script \"${CLAUDE_PLUGIN_ROOT}/hooks/SubagentStop/desktop_notification.py\"",
             "timeout": 5,
             "async": true
+          },
+          {
+            "type": "command",
+            "command": "uv run --no-project --script \"${CLAUDE_PLUGIN_ROOT}/hooks/SubagentStop/teammate_monitor.py\"",
+            "timeout": 5,
+            "async": true
           }
         ]
       }
